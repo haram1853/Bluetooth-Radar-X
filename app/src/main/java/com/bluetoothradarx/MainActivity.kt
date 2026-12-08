@@ -149,23 +149,27 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 val address = result.device.address ?: return
                 val name = result.scanRecord?.deviceName?.takeIf { it.isNotBlank() } ?: "Без имени"
                 val rssi = result.rssi
-                val index = devices.indexOfFirst { it.address == address }
-                val item = NearbyDevice(address, name, rssi)
-                if (index >= 0) devices[index] = item else devices.add(item)
-                if (selectedAddress.value == address) {
-                    rssiHistory.add(rssi)
-                    while (rssiHistory.size > 24) rssiHistory.removeAt(0)
-                    if (sweepActive.value) {
-                        val sector = ((heading.floatValue / 30f).roundToInt() % 12 + 12) % 12
-                        sectorSamples.getOrPut(sector) { mutableListOf() }.add(rssi)
+                runOnUiThread {
+                    val index = devices.indexOfFirst { it.address == address }
+                    val item = NearbyDevice(address, name, rssi)
+                    if (index >= 0) devices[index] = item else devices.add(item)
+                    if (selectedAddress.value == address) {
+                        rssiHistory.add(rssi)
+                        while (rssiHistory.size > 24) rssiHistory.removeAt(0)
+                        if (sweepActive.value) {
+                            val sector = ((heading.floatValue / 30f).roundToInt() % 12 + 12) % 12
+                            sectorSamples.getOrPut(sector) { mutableListOf() }.add(rssi)
+                        }
                     }
+                    if (devices.isNotEmpty()) status.value = "Найдено устройств: ${devices.size}"
                 }
-                if (devices.isNotEmpty()) status.value = "Найдено устройств: ${devices.size}"
             }
 
             override fun onScanFailed(errorCode: Int) {
-                scanning.value = false
-                status.value = "Ошибка сканирования: $errorCode"
+                runOnUiThread {
+                    scanning.value = false
+                    status.value = "Ошибка сканирования: $errorCode"
+                }
             }
         }
         scannerCallback = callback
