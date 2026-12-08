@@ -103,10 +103,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         setContent {
             val permissionRequest: () -> Unit = {
-                if (hasScanPermission() || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
-                    startScan()
-                } else permissionLauncher.launch(requiredPermissions())
+                if (hasScanPermission()) startScan() else permissionLauncher.launch(requiredPermissions())
             }
             RadarApp(
                 devices = devices,
