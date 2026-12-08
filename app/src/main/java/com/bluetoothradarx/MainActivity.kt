@@ -342,7 +342,7 @@ private fun RadarApp(
                     Column(horizontalAlignment = Alignment.End) {
                         Text(if (selected != null) "$current" else "—", color = Cyan, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                         Text("dBm · RSSI", color = Muted, fontSize = 10.sp)
-                        Text(estimatedMeters?.let { "~${String.format(java.util.Locale.US, \"%.1f\", it)} м" } ?: "— м", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(estimatedMeters?.let { "~${(it * 10.0).roundToInt() / 10.0} м" } ?: "— м", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
