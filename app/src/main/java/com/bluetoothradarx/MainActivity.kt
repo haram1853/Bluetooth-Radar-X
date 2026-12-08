@@ -19,6 +19,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlin.math.pow
 
 private val Night = Color(0xFF07111F)
 private val Panel = Color(0xFF101F32)
@@ -61,6 +68,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val selectedAddress = mutableStateOf<String?>(null)
     private val scanning = mutableStateOf(false)
     private val heading = mutableFloatStateOf(0f)
+    private val phoneFlat = mutableStateOf(false)
     private val compassAvailable = mutableStateOf(false)
     private val sweepActive = mutableStateOf(false)
     private val estimatedBearing = mutableStateOf<Float?>(null)
@@ -98,6 +106,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotation = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         compassAvailable.value = rotation != null
         if (rotation != null) sensorManager?.registerListener(this, rotation, SensorManager.SENSOR_DELAY_UI)
 
@@ -111,6 +120,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 selected = selectedDevice,
                 scanning = scanning.value,
                 heading = heading.floatValue,
+                phoneFlat = phoneFlat.value,
                 compassAvailable = compassAvailable.value,
                 sweepActive = sweepActive.value,
                 bearing = estimatedBearing.value,
@@ -226,6 +236,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            val x = event.values[0]; val y = event.values[1]; val z = event.values[2]
+            phoneFlat.value = abs(z) > abs(y) && abs(z) > abs(x)
+        }
         if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
             val matrix = FloatArray(9)
             val orientation = FloatArray(3)
@@ -262,6 +276,7 @@ private fun RadarApp(
     selected: NearbyDevice?,
     scanning: Boolean,
     heading: Float,
+    phoneFlat: Boolean,
     compassAvailable: Boolean,
     sweepActive: Boolean,
     bearing: Float?,
@@ -275,6 +290,10 @@ private fun RadarApp(
 ) {
     val relative = if (bearing != null) ((bearing - heading + 540f) % 360f) - 180f else 0f
     val current = selected?.rssi ?: -100
+    // Generic path-loss estimate only; actual range varies by device, walls and antenna.
+    val estimatedMeters = if (selected != null) (10.0.pow((-59.0 - current.toDouble()) / 20.0)).coerceIn(0.1, 30.0) else null
+    val transition = rememberInfiniteTransition(label = "radar-pulse")
+    val pulse by transition.animateFloat(initialValue = 0.18f, targetValue = 0.62f, animationSpec = infiniteRepeatable(animation = tween(1500), repeatMode = RepeatMode.Reverse), label = "pulse")
     val trend = if (history.size >= 5) history.takeLast(3).average() - history.take(history.size - 3).takeLast(3).average() else 0.0
     val trendText = when {
         trend > 3 -> "Сигнал усиливается"
@@ -320,6 +339,7 @@ private fun RadarApp(
                     Column(horizontalAlignment = Alignment.End) {
                         Text(if (selected != null) "$current" else "—", color = Cyan, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                         Text("dBm · RSSI", color = Muted, fontSize = 10.sp)
+                        Text(estimatedMeters?.let { "~${String.format(java.util.Locale.US, \"%.1f\", it)} м" } ?: "— м", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -335,15 +355,20 @@ private fun RadarApp(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(modeText, color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                            Text(if (sweepActive) "● CALIBRATING" else "360°", color = if (sweepActive) Mint else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(if (sweepActive) "● CALIBRATING" else if (phoneFlat) "HORIZONTAL" else "VERTICAL", color = if (phoneFlat) Mint else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(4.dp))
                         Canvas(Modifier.fillMaxWidth().weight(1f)) {
                             val diameter = minOf(size.width, size.height) * 0.92f
                             val c = Offset(size.width / 2f, size.height / 2f)
                             val radius = diameter / 2f
-                            for (i in 1..4) {
-                                drawCircle(Cyan.copy(alpha = if (i == 4) 0.34f else 0.13f), radius = radius * i / 4f, center = c, style = Stroke(width = if (i == 4) 2.dp.toPx() else 1.dp.toPx()))
+                            val radarColor = if (phoneFlat) Mint else Color(0xFF9AA7B5)
+                            if (phoneFlat) {
+                                drawCircle(radarColor.copy(alpha = 0.13f), radius = radius * 0.98f, center = c)
+                                for (i in 1..4) drawCircle(radarColor.copy(alpha = 0.42f), radius = radius * i / 4f, center = c, style = Stroke(width = if (i == 4) 2.dp.toPx() else 1.dp.toPx()))
+                            } else {
+                                for (i in 1..4) drawCircle(radarColor.copy(alpha = 0.65f), radius = radius * i / 4f, center = c, style = Stroke(width = 1.5.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 7.dp.toPx()))))
+                                drawCircle(radarColor.copy(alpha = pulse), radius = radius * (0.48f + pulse * 0.12f), center = c, style = Stroke(width = 2.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 7.dp.toPx()))))
                             }
                             for (angle in 0 until 360 step 30) {
                                 val rad = Math.toRadians(angle.toDouble())
@@ -356,7 +381,7 @@ private fun RadarApp(
                             drawCircle(Mint.copy(alpha = 0.10f), radius = radius * 0.19f, center = c)
                             drawCircle(Mint, radius = 4.dp.toPx(), center = c)
                             if (bearing != null) {
-                                rotate(relative, pivot = c) {
+                                rotate(if (phoneFlat) relative else 0f, pivot = c) {
                                     val path = Path().apply {
                                         moveTo(c.x, c.y - radius * 0.72f)
                                         lineTo(c.x - 13.dp.toPx(), c.y - radius * 0.39f)
@@ -364,13 +389,12 @@ private fun RadarApp(
                                         lineTo(c.x + 13.dp.toPx(), c.y - radius * 0.39f)
                                         close()
                                     }
-                                    drawPath(path, Cyan)
-                                    drawLine(Cyan.copy(alpha = 0.65f), Offset(c.x, c.y - radius * 0.45f), c, 2.dp.toPx())
+                                    drawPath(path, if (phoneFlat) Color(0xFF07111F) else Mint)
+                                    drawLine(if (phoneFlat) Color(0xFF07111F) else Mint, Offset(c.x, c.y - radius * 0.45f), c, 2.dp.toPx())
                                 }
                             } else {
-                                val pulse = if (sweepActive) 0.42f else 0.24f
-                                drawCircle(Cyan.copy(alpha = pulse), radius = radius * 0.48f, center = c, style = Stroke(width = 2.dp.toPx()))
-                                drawCircle(Cyan.copy(alpha = 0.75f), radius = 6.dp.toPx(), center = Offset(c.x, c.y - radius * 0.48f))
+                                drawCircle(radarColor.copy(alpha = pulse), radius = radius * 0.48f, center = c, style = Stroke(width = 2.dp.toPx(), pathEffect = if (phoneFlat) null else androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 7.dp.toPx()))))
+                                drawCircle(radarColor.copy(alpha = 0.85f), radius = 6.dp.toPx(), center = Offset(c.x, c.y - radius * 0.48f))
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -379,7 +403,7 @@ private fun RadarApp(
                             Text("E", color = Muted, fontSize = 10.sp)
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text(if (bearing != null) "Повернись по стрелке · оценка приблизительная" else "Выбери устройство и запусти поиск", color = Muted, fontSize = 11.sp)
+                        Text(if (bearing != null) { if (phoneFlat) "Стрелка показывает примерное направление" else "Вертикальный режим · направление вверх условное" } else "Выбери устройство и запусти поиск", color = Muted, fontSize = 11.sp)
                     }
                 }
 
@@ -413,7 +437,7 @@ private fun RadarApp(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("RSSI — оценка близости, не точное расстояние. Радар не гарантирует реальное направление.", color = Muted.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                Text("BLE показывает только примерную близость. Метры и направление ориентировочные; вертикальное положение цели обычный Bluetooth не определяет.", color = Muted.copy(alpha = 0.75f), fontSize = 9.sp, lineHeight = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
             }
         }
     }
